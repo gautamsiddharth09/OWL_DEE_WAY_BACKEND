@@ -1,0 +1,47 @@
+const express = require('express');
+const controller = require('../controllers/adminController');
+const { auth } = require('../middleware/auth');
+const { allowRoles } = require('../middleware/roles');
+const uploadProductImages = require('../middleware/productImageUpload');
+const pushController = require('../controllers/pushController');
+const oms = require('../controllers/omsController');
+const hero = require('../controllers/heroController');
+const fcmController = require('../controllers/fcmController');
+const validate = require('../middleware/validate');
+const omsValidators = require('../validators/omsValidators');
+const { deviceSchema } = require('../validators/fcmValidators');
+
+const router = express.Router();
+router.use(auth, allowRoles('admin'));
+
+router.get('/dashboard', controller.dashboard);
+router.get('/push/public-key', pushController.getPublicKey);
+router.post('/push/subscriptions', pushController.saveSubscription);
+router.delete('/push/subscriptions', pushController.deleteSubscription);
+router.get('/fcm/status', fcmController.getStatus);
+router.post('/fcm/devices', validate(deviceSchema), fcmController.registerDevice);
+router.delete('/fcm/devices', validate(deviceSchema), fcmController.removeDevice);
+router.get('/orders/stats', oms.stats);
+router.get('/orders/export', oms.exportOrders);
+router.get('/orders', oms.listOrders);
+router.get('/orders/:id', validate(omsValidators.idSchema), oms.getOrder);
+router.post('/orders/:id/accept', validate(omsValidators.actionRemarksSchema), oms.acceptOrder);
+router.post('/orders/:id/reject', validate(omsValidators.actionRemarksSchema), oms.rejectOrder);
+router.patch('/orders/:id/status', validate(omsValidators.statusSchema), oms.updateStatus);
+router.patch('/orders/:id/shipping', validate(omsValidators.shippingSchema), oms.updateShipping);
+router.patch('/orders/:id/return', validate(omsValidators.returnSchema), oms.decideReturn);
+router.patch('/orders/:id/refund', validate(omsValidators.refundSchema), oms.updateRefund);
+router.get('/hero', hero.getHeroImages);
+router.post('/hero/images', uploadProductImages, hero.uploadImages);
+router.put('/hero', hero.saveHeroImages);
+router.get('/products', controller.listProducts);
+router.post('/products/images', uploadProductImages, controller.uploadProductImages);
+router.post('/products', controller.createProduct);
+router.put('/products/:id', controller.updateProduct);
+router.delete('/products/:id', controller.deleteProduct);
+router.patch('/products/:id', controller.moderateProduct);
+router.patch('/reviews/:id', controller.moderateReview);
+router.post('/commission', controller.updateCommission);
+router.get('/users', controller.listUsers);
+
+module.exports = router;
