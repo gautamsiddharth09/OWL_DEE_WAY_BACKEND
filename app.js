@@ -24,6 +24,10 @@ app.use(
 app.use(express.json({ limit: '2mb' }));
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
 
+app.get('/', (_req, res) => {
+  res.json({ success: true, message: 'OWL DEE WAY API is running', health: '/api/health' });
+});
+
 app.get('/api/health', (req, res) => {
   res.json({ success: true, message: 'OWL DEE WAY API is running' });
 });

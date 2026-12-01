@@ -47,7 +47,7 @@ npm install
 npm run dev
 ```
 
-The API listens on port `5000` by default. Check that it is running with:
+The API listens on Render's `PORT` value or port `5000` by default. The root route returns a short service status; the health endpoint is:
 
 ```text
 GET http://localhost:5000/api/health
