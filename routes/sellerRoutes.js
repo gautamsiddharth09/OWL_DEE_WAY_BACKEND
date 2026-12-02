@@ -4,7 +4,7 @@ const { auth } = require('../middleware/auth');
 const { allowRoles } = require('../middleware/roles');
 
 const router = express.Router();
-router.use(auth, allowRoles('seller', 'admin'));
+router.use(auth, allowRoles('admin'));
 
 router.get('/shop', controller.getMyShop);
 router.patch('/shop', controller.updateShop);

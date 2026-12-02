@@ -8,7 +8,6 @@ const router = express.Router();
 
 router.post('/', auth, validate(createOrderSchema), controller.createOrder);
 router.get('/mine', auth, controller.myOrders);
-router.get('/delivery/mine', auth, controller.deliveryOrders);
 router.post('/:id/reorder', auth, controller.reorder);
 router.get('/:id/timeline', auth, controller.orderTimeline);
 router.post('/:id/return', auth, controller.requestReturn);

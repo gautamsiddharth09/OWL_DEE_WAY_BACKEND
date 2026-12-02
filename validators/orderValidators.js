@@ -37,8 +37,6 @@ const statusSchema = Joi.object({
   body: Joi.object({
     status: Joi.string().required(),
     cancelReason: Joi.string().allow('', null),
-    deliveryPartnerId: Joi.string().allow('', null),
   }),
 });
-
 module.exports = { createOrderSchema, statusSchema };

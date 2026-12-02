@@ -8,6 +8,10 @@ const { success } = require('../utils/response');
 
 const sendOtp = asyncHandler(async (req, res) => {
   const { phone } = req.body;
+  const existingUser = await User.findOne({ phone }).select('role');
+  if (existingUser?.role === 'admin') {
+    throw new ApiError(400, 'Admins must sign in with their password');
+  }
   const code = env.nodeEnv === 'production' ? String(Math.floor(100000 + Math.random() * 900000)) : env.otpStatic;
 
   await Otp.deleteMany({ phone });
@@ -40,12 +44,20 @@ const verifyOtp = asyncHandler(async (req, res) => {
   }
 
   let user = await User.findOne({ phone });
+  if (user?.role === 'admin') {
+    throw new ApiError(400, 'Admins must sign in with their password');
+  }
   if (!user) {
     user = await User.create({
       phone,
       name: name || 'Customer',
       role: 'customer',
     });
+  } else if (['seller', 'delivery'].includes(user.role)) {
+    user.role = 'customer';
+    await user.save();
+  } else if (user.role !== 'customer') {
+    throw new ApiError(403, 'Only user and admin accounts are available');
   }
 
   await Otp.deleteMany({ phone });
@@ -58,6 +70,13 @@ const passwordLogin = asyncHandler(async (req, res) => {
   const user = await User.findOne({ phone });
   if (!user || !(await user.comparePassword(password))) {
     throw new ApiError(401, 'Invalid phone or password');
+  }
+
+  if (['seller', 'delivery'].includes(user.role)) {
+    user.role = 'customer';
+    await user.save();
+  } else if (!['customer', 'admin'].includes(user.role)) {
+    throw new ApiError(403, 'Only user and admin accounts are available');
   }
 
   const token = user.signToken();

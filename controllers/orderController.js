@@ -3,14 +3,18 @@ const Product = require('../models/Product');
 const Shop = require('../models/Shop');
 const CategorySetting = require('../models/CategorySetting');
 const Coupon = require('../models/Coupon');
-const User = require('../models/User');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const { success } = require('../utils/response');
 const { buildOrderNumber } = require('../utils/orderNumber');
 const { notifyNewOrder, notifyAdmins, notifyOrderStatus } = require('../services/notificationService');
 const OrderActivity = require('../models/OrderActivity');
-const { applyStatusChange, resolveOrderStatus, CUSTOMER_CANCEL } = require('../services/orderLifecycle');
+const {
+  applyStatusChange,
+  normalizeTargetStatus,
+  resolveOrderStatus,
+  CUSTOMER_CANCEL,
+} = require('../services/orderLifecycle');
 
 const createOrder = asyncHandler(async (req, res) => {
   const { shopId, items, address, deliveryType, paymentMethod, notes, couponCode, clientRequestId } = req.body;
@@ -18,7 +22,11 @@ const createOrder = asyncHandler(async (req, res) => {
 
   if (clientRequestId) {
     const existing = await Order.findOne({ customer: req.user._id, clientRequestId });
-    if (existing) return success(res, { order: existing }, 'Order already placed');
+    if (existing) {
+      const responseOrder = existing.toObject();
+      delete responseOrder.deliveryOtp;
+      return success(res, { order: responseOrder }, 'Order already placed');
+    }
   }
   const shop = await Shop.findById(shopId);
   if (!shop || !shop.isActive || !shop.isVerified) {
@@ -110,7 +118,6 @@ const createOrder = asyncHandler(async (req, res) => {
       clientRequestId: clientRequestId || undefined,
       inventoryHeld: true,
       notes,
-      deliveryOtp: String(Math.floor(1000 + Math.random() * 9000)),
       timeline: [
         { status: 'received', note: 'Order placed by customer' },
         { status: 'seller_notified', note: 'Waiting for admin review' },
@@ -122,7 +129,11 @@ const createOrder = asyncHandler(async (req, res) => {
     );
     if (error.code === 11000 && clientRequestId) {
       const existing = await Order.findOne({ customer: req.user._id, clientRequestId });
-      if (existing) return success(res, { order: existing }, 'Order already placed');
+      if (existing) {
+        const responseOrder = existing.toObject();
+        delete responseOrder.deliveryOtp;
+        return success(res, { order: responseOrder }, 'Order already placed');
+      }
     }
     throw error;
   }
@@ -141,11 +152,14 @@ const createOrder = asyncHandler(async (req, res) => {
   } catch (error) {
     console.error(`Could not dispatch new-order notifications (${order.orderNumber}): ${error.message}`);
   }
-  success(res, { order }, 'Order placed successfully', 201);
+  const responseOrder = order.toObject();
+  delete responseOrder.deliveryOtp;
+  success(res, { order: responseOrder }, 'Order placed successfully', 201);
 });
 
 const myOrders = asyncHandler(async (req, res) => {
   const orders = await Order.find({ customer: req.user._id })
+    .select('-deliveryOtp')
     .populate('shop', 'name logo')
     .sort({ createdAt: -1 });
   success(res, { items: orders });
@@ -166,18 +180,6 @@ const reorder = asyncHandler(async (req, res) => {
   success(res, { shopId: order.shop, items }, 'Reorder items prepared');
 });
 
-const deliveryOrders = asyncHandler(async (req, res) => {
-  if (!['delivery', 'admin'].includes(req.user.role)) throw new ApiError(403, 'Not allowed');
-  const filter = req.user.role === 'delivery'
-    ? { $or: [{ deliveryPartner: req.user._id }, { status: 'ready', deliveryType: 'platform' }] }
-    : { deliveryType: 'platform' };
-  const items = await Order.find(filter)
-    .populate('customer', 'name phone')
-    .populate('shop', 'name address')
-    .sort({ createdAt: -1 });
-  success(res, { items });
-});
-
 const getOrder = asyncHandler(async (req, res) => {
   const order = await Order.findById(req.params.id)
     .populate('shop')
@@ -188,12 +190,11 @@ const getOrder = asyncHandler(async (req, res) => {
 
   const isOwner =
     String(order.customer._id) === String(req.user._id) ||
-    String(order.seller._id) === String(req.user._id) ||
     req.user.role === 'admin';
   if (!isOwner) throw new ApiError(403, 'Not allowed to view this order');
 
   const payload = order.toObject();
-  if (req.user.role === 'customer') delete payload.deliveryOtp;
+  delete payload.deliveryOtp;
   success(res, { order: payload });
 });
 
@@ -201,15 +202,14 @@ const updateStatus = asyncHandler(async (req, res) => {
   const order = await Order.findById(req.params.id);
   if (!order) throw new ApiError(404, 'Order not found');
 
-  const { status, cancelReason, deliveryPartnerId, remarks } = req.body;
-  const isSeller = String(order.seller) === String(req.user._id);
+  const { status, cancelReason, remarks } = req.body;
   const isAdmin = req.user.role === 'admin';
   const isCustomer = String(order.customer) === String(req.user._id);
   const current = resolveOrderStatus(order);
-  const target = status === 'cancelled' ? 'CANCELLED' : status;
+  const target = normalizeTargetStatus(status);
 
   if (target === 'CANCELLED' || status === 'cancelled') {
-    if (!isCustomer && !isSeller && !isAdmin) throw new ApiError(403, 'Not allowed');
+    if (!isCustomer && !isAdmin) throw new ApiError(403, 'Not allowed');
     if (isCustomer && !CUSTOMER_CANCEL.includes(current)) {
       throw new ApiError(400, 'This order can no longer be cancelled');
     }
@@ -231,17 +231,14 @@ const updateStatus = asyncHandler(async (req, res) => {
       type: 'order',
       data: { orderId: order._id, url: `/admin/orders/${order._id}` },
     });
-    return success(res, { order }, 'Order cancelled');
+    const responseOrder = order.toObject();
+    delete responseOrder.deliveryOtp;
+    return success(res, { order: responseOrder }, 'Order cancelled');
   }
 
-  if (!isSeller && !isAdmin) throw new ApiError(403, 'Not allowed');
+  if (!isAdmin) throw new ApiError(403, 'Not allowed');
 
-  if (deliveryPartnerId) {
-    if (!isAdmin) throw new ApiError(403, 'Not allowed');
-    const deliveryUser = await User.findOne({ _id: deliveryPartnerId, role: 'delivery', isActive: true });
-    if (!deliveryUser) throw new ApiError(400, 'Invalid delivery partner');
-    order.deliveryPartner = deliveryPartnerId;
-  }
+  if (target === 'DELIVERED') order.deliveryOtp = undefined;
 
   const change = await applyStatusChange(order, {
     nextStatus: target,
@@ -249,7 +246,9 @@ const updateStatus = asyncHandler(async (req, res) => {
     remarks: remarks || `Updated by ${req.user.role}`,
   });
   await notifyOrderStatus(order, change.newStatus);
-  success(res, { order }, 'Order status updated');
+  const responseOrder = order.toObject();
+  delete responseOrder.deliveryOtp;
+  success(res, { order: responseOrder }, 'Order status updated');
 });
 
 const orderTimeline = asyncHandler(async (req, res) => {
@@ -257,7 +256,6 @@ const orderTimeline = asyncHandler(async (req, res) => {
   if (!order) throw new ApiError(404, 'Order not found');
   const allowed =
     String(order.customer) === String(req.user._id) ||
-    String(order.seller) === String(req.user._id) ||
     req.user.role === 'admin';
   if (!allowed) throw new ApiError(403, 'Not allowed to view this order');
   const items = await OrderActivity.find({ order: order._id }).populate('updatedBy', 'name role').sort({ createdAt: 1 });
@@ -295,7 +293,6 @@ module.exports = {
   createOrder,
   myOrders,
   reorder,
-  deliveryOrders,
   getOrder,
   updateStatus,
   orderTimeline,

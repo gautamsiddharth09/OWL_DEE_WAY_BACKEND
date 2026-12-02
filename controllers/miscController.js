@@ -2,13 +2,22 @@ const CustomRequest = require('../models/CustomRequest');
 const Notification = require('../models/Notification');
 const Review = require('../models/Review');
 const User = require('../models/User');
-const Shop = require('../models/Shop');
 const Coupon = require('../models/Coupon');
 const SupportTicket = require('../models/SupportTicket');
 const asyncHandler = require('../utils/asyncHandler');
 const { success } = require('../utils/response');
 const ApiError = require('../utils/ApiError');
 const { notifyUser } = require('../services/notificationService');
+const env = require('../config/env');
+const { sendMail, isMailConfigured } = require('../services/mailService');
+
+const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+})[character]);
 
 const createRequest = asyncHandler(async (req, res) => {
   const request = await CustomRequest.create({
@@ -26,23 +35,6 @@ const createRequest = asyncHandler(async (req, res) => {
         body: `${req.user.name}: ${request.title}`,
         type: 'enquiry',
         data: { requestId: request._id, url: '/admin' },
-      })
-    )
-  );
-
-  const shops = await Shop.find({
-    category: request.category,
-    isActive: true,
-    isVerified: true,
-  }).select('owner');
-  await Promise.all(
-    shops.map((shop) =>
-      notifyUser({
-        userId: shop.owner,
-        title: 'New custom request',
-        body: `${req.user.name}: ${request.title}`,
-        type: 'enquiry',
-        data: { requestId: request._id, url: '/seller/requests' },
       })
     )
   );
@@ -90,7 +82,7 @@ const publicReviews = asyncHandler(async (req, res) => {
     .populate('customer', 'name')
     .populate('product', 'name')
     .sort({ createdAt: -1 })
-    .limit(8);
+    .limit(20);
   success(res, { items });
 });
 
@@ -105,10 +97,50 @@ const validateCoupon = asyncHandler(async (req, res) => {
 });
 
 const createSupportTicket = asyncHandler(async (req, res) => {
-  const { subject, message, category } = req.body;
-  if (!subject?.trim() || !message?.trim()) throw new ApiError(400, 'Subject and message are required');
-  const ticket = await SupportTicket.create({ user: req.user._id, subject, message, category });
-  success(res, { ticket }, 'Support request submitted', 201);
+  const { subject, message, category, email } = req.body;
+  const allowedCategories = ['order', 'payment', 'seller', 'delivery', 'account', 'other'];
+  const cleanSubject = String(subject || '').trim();
+  const cleanMessage = String(message || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+
+  if (!cleanSubject || !cleanMessage || !cleanEmail) {
+    throw new ApiError(400, 'Email, subject, and message are required');
+  }
+  if (cleanSubject.length > 120 || cleanMessage.length > 5000) {
+    throw new ApiError(400, 'Subject must be at most 120 characters and message at most 5000 characters');
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 254) {
+    throw new ApiError(400, 'Enter a valid email address');
+  }
+  if (!allowedCategories.includes(category)) throw new ApiError(400, 'Choose a valid support category');
+  if (!isMailConfigured()) {
+    throw new ApiError(503, 'Support email is not configured. Please contact us by phone or email instead.');
+  }
+
+  const safeSubject = escapeHtml(cleanSubject);
+  const safeMessage = escapeHtml(cleanMessage).replace(/\r?\n/g, '<br>');
+  await sendMail({
+    to: env.supportEmail,
+    replyTo: cleanEmail,
+    subject: `Customer support request - ${category}`,
+    html: [
+      `<h2>New customer support request: ${safeSubject}</h2>`,
+      `<p><strong>From:</strong> ${escapeHtml(req.user.name || 'Customer')}</p>`,
+      `<p><strong>Email:</strong> ${escapeHtml(cleanEmail)}</p>`,
+      `<p><strong>Phone:</strong> ${escapeHtml(req.user.phone || 'Not provided')}</p>`,
+      `<p><strong>Category:</strong> ${escapeHtml(category)}</p>`,
+      `<p>${safeMessage}</p>`,
+    ].join(''),
+  });
+
+  const ticket = await SupportTicket.create({
+    user: req.user._id,
+    email: cleanEmail,
+    subject: cleanSubject,
+    message: cleanMessage,
+    category,
+  });
+  success(res, { ticket }, 'Your support request was emailed to our team.', 201);
 });
 
 const mySupportTickets = asyncHandler(async (req, res) => {

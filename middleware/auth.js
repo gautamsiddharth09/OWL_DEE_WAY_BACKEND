@@ -18,6 +18,17 @@ const getDecodedUserId = (decoded) => {
   return decoded.id;
 };
 
+const normalizeAccountRole = async (user) => {
+  if (['seller', 'delivery'].includes(user.role)) {
+    user.role = 'customer';
+    await user.save();
+  }
+  if (!['customer', 'admin'].includes(user.role)) {
+    throw new ApiError(403, 'Only user and admin accounts are available');
+  }
+  return user;
+};
+
 const auth = asyncHandler(async (req, res, next) => {
   const token = getBearerToken(req.headers.authorization);
 
@@ -37,11 +48,12 @@ const auth = asyncHandler(async (req, res, next) => {
     throw new ApiError(401, 'Session expired. Please log in again');
   }
 
-  const user = await User.findById(userId).select('-passwordHash');
+  let user = await User.findById(userId).select('-passwordHash');
   if (!user || !user.isActive) {
     throw new ApiError(401, 'Account is not available');
   }
 
+  user = await normalizeAccountRole(user);
   req.user = user;
   next();
 });
@@ -60,8 +72,11 @@ const optionalAuth = asyncHandler(async (req, res, next) => {
   const userId = getDecodedUserId(decoded);
   if (!userId) return next();
 
-  const user = await User.findById(userId).select('-passwordHash');
-  if (user && user.isActive) req.user = user;
+  let user = await User.findById(userId).select('-passwordHash');
+  if (user && user.isActive) {
+    user = await normalizeAccountRole(user);
+    req.user = user;
+  }
 
   next();
 });

@@ -93,14 +93,6 @@ const notifyNewOrder = async (order) => {
 
   emitToAdmins('new-order', { title, body, ...payload, event: 'new-order', playSound: true });
 
-  await notifyUser({
-    userId: order.seller,
-    title,
-    body,
-    type: 'order',
-    data: { ...payload, url: '/seller/orders' },
-  });
-
   await sendMail({
     to: env.adminEmail,
     subject: title,

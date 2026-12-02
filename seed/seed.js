@@ -47,7 +47,6 @@ const seed = async () => {
   ]);
 
   const adminPass = await User.hashPassword('Admin@123');
-  const sellerPass = await User.hashPassword('Seller@123');
   const customerPass = await User.hashPassword('Customer@123');
 
   const admin = await User.create({
@@ -84,22 +83,22 @@ const seed = async () => {
     name: 'Anita Bakery',
     phone: '9811111111',
     email: 'anita@bakery.com',
-    passwordHash: sellerPass,
-    role: 'seller',
+    passwordHash: customerPass,
+    role: 'customer',
   });
   const gadgetSeller = await User.create({
     name: 'Vikram Electronics',
     phone: '9822222222',
     email: 'vikram@gadgets.com',
-    passwordHash: sellerPass,
-    role: 'seller',
+    passwordHash: customerPass,
+    role: 'customer',
   });
   const interiorSeller = await User.create({
     name: 'Meera Homes',
     phone: '9833333333',
     email: 'meera@homes.com',
-    passwordHash: sellerPass,
-    role: 'seller',
+    passwordHash: customerPass,
+    role: 'customer',
   });
 
   const foodShop = await Shop.create({

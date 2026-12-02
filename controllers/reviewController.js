@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Review = require('../models/Review');
 const Order = require('../models/Order');
 const Shop = require('../models/Shop');
@@ -5,9 +6,12 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const { success } = require('../utils/response');
 const { recalcRatings } = require('../services/ratingService');
+const { uploadReviewImage } = require('../services/cloudinaryService');
 
 const createReview = asyncHandler(async (req, res) => {
-  const { orderId, productId, rating, comment, images } = req.body;
+  const { orderId, productId, rating, comment } = req.body;
+  const cleanComment = String(comment || '').trim();
+  if (cleanComment.length > 1000) throw new ApiError(400, 'Review must be 1000 characters or fewer');
   const legacyRating = Number(rating);
   const qualityRating = Number(req.body.qualityRating ?? legacyRating);
   const sellerRating = Number(req.body.sellerRating ?? legacyRating);
@@ -24,6 +28,32 @@ const createReview = asyncHandler(async (req, res) => {
   const hasProduct = order.items.some((item) => String(item.product) === productId);
   if (!hasProduct) throw new ApiError(400, 'This product was not part of the order');
 
+  let retainedImages = [];
+  if (req.body.existingImages) {
+    try {
+      retainedImages = JSON.parse(req.body.existingImages);
+    } catch {
+      throw new ApiError(400, 'Review images are invalid');
+    }
+    if (!Array.isArray(retainedImages)) throw new ApiError(400, 'Review images are invalid');
+  }
+
+  const existingReview = await Review.findOne({
+    order: order._id,
+    product: productId,
+    customer: req.user._id,
+  });
+  if (retainedImages.some((image) => !existingReview?.images?.includes(image))) {
+    throw new ApiError(400, 'You can only keep images from your existing review');
+  }
+
+  if (retainedImages.length + (req.files?.length || 0) > 5) {
+    throw new ApiError(400, 'A review can include up to 5 photos');
+  }
+  const newImages = req.files?.length
+    ? await Promise.all(req.files.map(uploadReviewImage))
+    : [];
+
   const review = await Review.findOneAndUpdate(
     { order: order._id, product: productId, customer: req.user._id },
     {
@@ -33,8 +63,8 @@ const createReview = asyncHandler(async (req, res) => {
         qualityRating,
         sellerRating,
         deliveryRating,
-        comment,
-        images: images || [],
+        comment: cleanComment,
+        images: [...retainedImages, ...newImages],
         verifiedPurchase: true,
       },
     },
@@ -43,6 +73,18 @@ const createReview = asyncHandler(async (req, res) => {
 
   await recalcRatings(review.product, review.shop);
   success(res, { review }, 'Review saved');
+});
+
+const orderReviews = asyncHandler(async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.orderId)) {
+    throw new ApiError(400, 'Invalid order ID');
+  }
+  const order = await Order.findOne({ _id: req.params.orderId, customer: req.user._id }).select('_id');
+  if (!order) throw new ApiError(404, 'Order not found');
+
+  const items = await Review.find({ order: order._id, customer: req.user._id })
+    .select('product rating qualityRating sellerRating deliveryRating comment images verifiedPurchase updatedAt');
+  success(res, { items });
 });
 
 const listReviews = asyncHandler(async (req, res) => {
@@ -66,4 +108,4 @@ const replyReview = asyncHandler(async (req, res) => {
   success(res, { review }, 'Reply added');
 });
 
-module.exports = { createReview, listReviews, replyReview };
+module.exports = { createReview, orderReviews, listReviews, replyReview };

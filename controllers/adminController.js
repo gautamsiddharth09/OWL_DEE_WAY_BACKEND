@@ -23,7 +23,7 @@ const dashboard = asyncHandler(async (req, res) => {
   startOfMonth.setHours(0, 0, 0, 0);
 
   const [orders, users, shops, products] = await Promise.all([
-    Order.find(),
+    Order.find().select('-deliveryOtp'),
     User.countDocuments({ role: 'customer' }),
     Shop.countDocuments({ isVerified: true, isActive: true }),
     Product.countDocuments({ isApproved: true }),
@@ -54,7 +54,7 @@ const dashboard = asyncHandler(async (req, res) => {
     cancelledOrders: cancelled.length,
     conversionHint: users ? Number(((orders.length / users) * 100).toFixed(1)) : 0,
     shopsByCat,
-    recentOrders: await Order.find().populate('customer', 'name').populate('shop', 'name').sort({ createdAt: -1 }).limit(8),
+    recentOrders: await Order.find().select('-deliveryOtp').populate('customer', 'name').populate('shop', 'name').sort({ createdAt: -1 }).limit(8),
   });
 });
 
@@ -62,6 +62,7 @@ const listOrders = asyncHandler(async (req, res) => {
   const filter = {};
   if (req.query.status) filter.status = req.query.status;
   const items = await Order.find(filter)
+    .select('-deliveryOtp')
     .populate('customer', 'name phone')
     .populate('shop', 'name category')
     .populate('seller', 'name phone')

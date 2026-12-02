@@ -15,6 +15,7 @@ const STATUS_GROUPS = {
   PACKED: ['PACKED'],
   SHIPPED: ['SHIPPED'],
   OUT_FOR_DELIVERY: ['OUT_FOR_DELIVERY'],
+  DELIVERY_FAILED: ['DELIVERY_FAILED'],
   DELIVERED: ['DELIVERED'],
   CANCELLED: ['CANCELLED', 'REJECTED'],
   RETURNS: ['RETURN_REQUESTED', 'RETURN_APPROVED', 'RETURNED'],
@@ -131,6 +132,7 @@ const stats = asyncHandler(async (req, res) => {
       packed: counts.PACKED,
       shipped: counts.SHIPPED,
       outForDelivery: counts.OUT_FOR_DELIVERY,
+      deliveryFailed: counts.DELIVERY_FAILED,
       delivered: counts.DELIVERED,
       cancelled: counts.CANCELLED + counts.REJECTED,
       returns: counts.RETURN_REQUESTED + counts.RETURN_APPROVED + counts.RETURNED,
@@ -152,6 +154,7 @@ const listOrders = asyncHandler(async (req, res) => {
   const sort = req.query.sort === 'oldest' ? { createdAt: 1 } : { createdAt: -1 };
   const [items, total] = await Promise.all([
     Order.find(filter)
+      .select('-deliveryOtp')
       .populate('customer', 'name phone')
       .populate('shop', 'name')
       .sort(sort)
@@ -223,7 +226,9 @@ const exportOrders = asyncHandler(async (req, res) => {
 const getOrder = asyncHandler(async (req, res) => {
   const order = await loadOrder(req.params.id);
   const timeline = await OrderActivity.find({ order: order._id }).populate('updatedBy', 'name role').sort({ createdAt: 1 });
-  success(res, { order, timeline, orderStatus: resolveOrderStatus(order) });
+  const responseOrder = order.toObject();
+  delete responseOrder.deliveryOtp;
+  success(res, { order: responseOrder, timeline, orderStatus: resolveOrderStatus(order) });
 });
 
 const changeStatus = async (req, res, nextStatus, remarks) => {
@@ -248,7 +253,9 @@ const changeStatus = async (req, res, nextStatus, remarks) => {
     remarks: remarks || req.body.remarks,
   });
   await notifyOrderStatus(order, change.newStatus);
-  success(res, { order, change }, 'Order updated');
+  const responseOrder = order.toObject();
+  delete responseOrder.deliveryOtp;
+  success(res, { order: responseOrder, change }, 'Order updated');
 };
 
 const acceptOrder = asyncHandler(async (req, res) => {
@@ -308,7 +315,9 @@ const updateShipping = asyncHandler(async (req, res) => {
     }
     throw error;
   }
-  success(res, { order }, 'Shipping details updated');
+  const responseOrder = order.toObject();
+  delete responseOrder.deliveryOtp;
+  success(res, { order: responseOrder }, 'Shipping details updated');
 });
 
 const decideReturn = asyncHandler(async (req, res) => {
@@ -327,7 +336,9 @@ const decideReturn = asyncHandler(async (req, res) => {
     remarks: req.body.note || (req.body.action === 'approve' ? 'Return approved' : 'Return rejected'),
   });
   await notifyOrderStatus(order, change.newStatus);
-  success(res, { order }, 'Return updated');
+  const responseOrder = order.toObject();
+  delete responseOrder.deliveryOtp;
+  success(res, { order: responseOrder }, 'Return updated');
 });
 
 const updateRefund = asyncHandler(async (req, res) => {
@@ -350,7 +361,9 @@ const updateRefund = asyncHandler(async (req, res) => {
     type: 'refund',
     data: { orderId: order._id, status: nextStatus, url: `/admin/orders/${order._id}` },
   });
-  success(res, { order }, 'Refund updated');
+  const responseOrder = order.toObject();
+  delete responseOrder.deliveryOtp;
+  success(res, { order: responseOrder }, 'Refund updated');
 });
 
 module.exports = {

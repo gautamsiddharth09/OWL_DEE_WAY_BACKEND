@@ -16,7 +16,7 @@ if (canSendMail) {
   });
 }
 
-const sendMail = async ({ to, subject, html }) => {
+const sendMail = async ({ to, subject, html, replyTo }) => {
   if (!canSendMail) {
     console.log(`[mail:dev] ${subject} -> ${to}`);
     return;
@@ -27,7 +27,8 @@ const sendMail = async ({ to, subject, html }) => {
     to,
     subject,
     html,
+    replyTo,
   });
 };
 
-module.exports = { sendMail };
+module.exports = { sendMail, isMailConfigured: () => canSendMail };

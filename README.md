@@ -1,15 +1,15 @@
 # OWL DEE WAY Backend
 
-REST API and real-time services for the OWL DEE WAY local-commerce marketplace. The backend supports customer checkout, seller workflows, admin operations, order lifecycle management, and push notifications.
+REST API and real-time services for the OWL DEE WAY local-commerce marketplace. The backend supports user checkout, admin-managed products and orders, order lifecycle management, and push notifications.
 
 ## Features
 
 - Express REST API backed by MongoDB and Mongoose.
-- JWT authentication with customer, seller, admin, and delivery roles.
+- JWT authentication with user and admin roles.
 - OTP and password-based login.
 - Product and shop browsing, cart checkout, coupons, reviews, and support requests.
 - Order management with status validation, activity history, shipping details, and inventory restoration.
-- Admin and seller dashboards, product moderation, hero-image management, and commission settings.
+- User and admin dashboards, product moderation, hero-image management, and commission settings.
 - Socket.IO events, in-app notifications, legacy VAPID Web Push, and Firebase Cloud Messaging for admin devices.
 - Cloudinary uploads for product and homepage hero images.
 
@@ -69,7 +69,8 @@ Use `backend/.env.example` as the variable reference. Never commit `.env` files 
 | `CLIENT_ORIGIN` | Allowed frontend origin for CORS and Socket.IO; defaults to `http://localhost:5173`. |
 | `OTP_STATIC` | Development OTP value. Use a proper OTP provider in production. |
 | `ADMIN_EMAIL` | Email address used for admin order alerts. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Optional SMTP configuration for outgoing email. |
+| `SUPPORT_EMAIL` | Optional destination mailbox for customer support requests; defaults to `ADMIN_EMAIL`, then `hello@owldeeway.com`. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | SMTP configuration for outgoing email. These must be configured for customer support requests to be emailed. |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Cloudinary credentials for admin image uploads. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Optional legacy Web Push configuration. Keep the private key on the server. |
 | `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Firebase Admin service-account configuration for FCM. The private key may use escaped `\n` line breaks. |
@@ -137,29 +138,15 @@ Admin and seller routes apply role authorization. Request validation uses Joi wh
 | --- | --- | --- |
 | `POST` | `/` | Create an authenticated customer order. Checkout currently supports cash on delivery. |
 | `GET` | `/mine` | List the signed-in customer's orders. |
-| `GET` | `/delivery/mine` | List orders available to the delivery role (or platform-delivery admin view). |
 | `POST` | `/:id/reorder` | Prepare an order for reorder. |
 | `GET` | `/:id/timeline` | Read the authorized order activity timeline. |
 | `POST` | `/:id/return` | Request a return for an eligible delivered order. |
-| `GET` | `/:id` | Read an order if the caller is its customer, seller, or an admin. |
-| `PATCH` | `/:id/status` | Apply an authorized order status change or cancellation. |
+| `GET` | `/:id` | Read an order if the caller is its user or an admin. |
+| `PATCH` | `/:id/status` | Cancel an owned order, or let an admin apply a status change. |
 
 Creating an order reserves stock and records an initial `OrderActivity`. Valid OMS transitions are enforced by the backend; history is append-only. Stock is restored for applicable cancellation, rejection, and return transitions.
 
-### Seller — `/api/seller`
-
-Routes require an authenticated seller or admin. They cover the seller's shop, products, orders, reviews, statistics, and customer-request quotations:
-
-```text
-GET/PATCH  /shop
-GET        /products
-POST/PATCH /products[/:id]
-GET        /orders
-GET        /reviews
-GET        /stats
-GET        /requests
-POST       /requests/:id/quote
-```
+Only user and admin accounts can sign in. Existing seller and delivery accounts are converted to user accounts the next time they authenticate. Admins manage order progress, including shipped, out-for-delivery, failed, and delivered statuses. Tracking is status/timeline based; live GPS tracking is not provided.
 
 ### Admin — `/api/admin`
 
@@ -210,9 +197,9 @@ FCM device endpoints are admin-only. Device identifiers are not returned by the 
 
 ### Reviews and other API routes
 
-- `/api/reviews` — public review listing, authenticated review creation, and seller/admin replies.
+- `/api/reviews` — public review listing; users can submit or update a verified, delivered-order review per product with a 1–5 star rating, text, and up to five optional photos. Photos use the existing Cloudinary configuration. Authenticated users can load their reviews for an order; admins can reply.
 - `/api/notifications` — authenticated user's notifications and read state.
-- `/api/requests` — customer custom requests and seller quotations.
+- `/api/requests` — user custom requests.
 - `/api/support` — authenticated support ticket creation and listing.
 - `/api/wishlist`, `/api/coupons`, `/api/referral` — authenticated customer features.
 

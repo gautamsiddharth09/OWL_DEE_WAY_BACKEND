@@ -71,6 +71,7 @@ const upsertProduct = asyncHandler(async (req, res) => {
 
 const sellerOrders = asyncHandler(async (req, res) => {
   const items = await Order.find({ seller: req.user._id })
+    .select('-deliveryOtp')
     .populate('customer', 'name phone')
     .sort({ createdAt: -1 });
   success(res, { items });

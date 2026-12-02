@@ -11,6 +11,7 @@ const env = {
   clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
   otpStatic: process.env.OTP_STATIC || '123456',
   adminEmail: process.env.ADMIN_EMAIL || 'admin@owldeeway.com',
+  supportEmail: process.env.SUPPORT_EMAIL || process.env.ADMIN_EMAIL || 'hello@owldeeway.com',
   smtp: {
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT || 587),

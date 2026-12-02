@@ -7,7 +7,6 @@ const initSockets = (io) => {
     socket.on('join', ({ userId, role }) => {
       if (userId) socket.join(`user:${userId}`);
       if (role === 'admin') socket.join('admins');
-      if (role === 'seller') socket.join(`seller:${userId}`);
     });
   });
 };

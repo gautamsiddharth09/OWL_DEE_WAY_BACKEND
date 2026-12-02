@@ -32,5 +32,6 @@ const uploadImage = (file, folder) => {
 
 const uploadProductImage = (file) => uploadImage(file, 'owl-dee-way/products');
 const uploadHeroImage = (file) => uploadImage(file, 'owl-dee-way/home-hero');
+const uploadReviewImage = (file) => uploadImage(file, 'owl-dee-way/reviews');
 
-module.exports = { uploadProductImage, uploadHeroImage };
+module.exports = { uploadProductImage, uploadHeroImage, uploadReviewImage };
