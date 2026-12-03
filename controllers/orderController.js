@@ -16,16 +16,26 @@ const {
   CUSTOMER_CANCEL,
 } = require('../services/orderLifecycle');
 
-const createOrder = asyncHandler(async (req, res) => {
-  const { shopId, items, address, deliveryType, paymentMethod, notes, couponCode, clientRequestId } = req.body;
+const createSingleOrder = async ({
+  customer,
+  shopId,
+  items,
+  address,
+  deliveryType,
+  paymentMethod,
+  notes,
+  couponCode,
+  clientRequestId,
+  deliveryFee: requestedDeliveryFee,
+}) => {
   if (paymentMethod !== 'cod') throw new ApiError(400, 'Only cash on delivery is available');
 
   if (clientRequestId) {
-    const existing = await Order.findOne({ customer: req.user._id, clientRequestId });
+    const existing = await Order.findOne({ customer, clientRequestId });
     if (existing) {
       const responseOrder = existing.toObject();
       delete responseOrder.deliveryOtp;
-      return success(res, { order: responseOrder }, 'Order already placed');
+      return { order: responseOrder, alreadyPlaced: true };
     }
   }
   const shop = await Shop.findById(shopId);
@@ -75,7 +85,8 @@ const createOrder = asyncHandler(async (req, res) => {
     await Coupon.updateOne({ _id: coupon._id }, { $inc: { usedCount: 1 } });
   }
 
-  const deliveryFee = deliveryType === 'pickup' ? 0 : shop.deliveryFee;
+  const deliveryFee = requestedDeliveryFee
+    ?? (deliveryType === 'pickup' || subtotal >= 499 ? 0 : 49);
   const setting = await CategorySetting.findOne({ key: shop.category });
   const commissionPercent = setting?.commissionPercent || 8;
   const total = subtotal + deliveryFee - discount;
@@ -103,7 +114,7 @@ const createOrder = asyncHandler(async (req, res) => {
   try {
     order = await Order.create({
       orderNumber: buildOrderNumber(),
-      customer: req.user._id,
+      customer,
       shop: shop._id,
       seller: shop.owner,
       items: orderItems,
@@ -128,11 +139,11 @@ const createOrder = asyncHandler(async (req, res) => {
       reservedItems.map((item) => Product.findByIdAndUpdate(item.product, { $inc: { stock: item.quantity } }))
     );
     if (error.code === 11000 && clientRequestId) {
-      const existing = await Order.findOne({ customer: req.user._id, clientRequestId });
+      const existing = await Order.findOne({ customer, clientRequestId });
       if (existing) {
         const responseOrder = existing.toObject();
         delete responseOrder.deliveryOtp;
-        return success(res, { order: responseOrder }, 'Order already placed');
+        return { order: responseOrder, alreadyPlaced: true };
       }
     }
     throw error;
@@ -142,7 +153,7 @@ const createOrder = asyncHandler(async (req, res) => {
     order: order._id,
     previousStatus: null,
     newStatus: 'NEW_ORDER',
-    updatedBy: req.user._id,
+    updatedBy: customer,
     actorRole: 'customer',
     remarks: 'Order placed',
   });
@@ -154,7 +165,93 @@ const createOrder = asyncHandler(async (req, res) => {
   }
   const responseOrder = order.toObject();
   delete responseOrder.deliveryOtp;
-  success(res, { order: responseOrder }, 'Order placed successfully', 201);
+  return { order: responseOrder, alreadyPlaced: false };
+};
+
+const createOrder = asyncHandler(async (req, res) => {
+  const result = await createSingleOrder({
+    ...req.body,
+    customer: req.user._id,
+  });
+  success(
+    res,
+    { order: result.order },
+    result.alreadyPlaced ? 'Order already placed' : 'Order placed successfully',
+    result.alreadyPlaced ? 200 : 201
+  );
+});
+
+const createCheckout = asyncHandler(async (req, res) => {
+  const { orders, address, deliveryType, paymentMethod, notes, couponCode, checkoutAttemptId } = req.body;
+  if (paymentMethod !== 'cod') throw new ApiError(400, 'Only cash on delivery is available');
+
+  const orderedShops = [...orders].sort((a, b) => (a.shopId < b.shopId ? -1 : a.shopId > b.shopId ? 1 : 0));
+  const shopIds = orderedShops.map((order) => order.shopId);
+  if (new Set(shopIds).size !== shopIds.length) {
+    throw new ApiError(400, 'Add each shop only once to checkout');
+  }
+
+  const cartItems = orderedShops.flatMap((order) => order.items);
+  const productIds = cartItems.map((item) => item.productId);
+  if (new Set(productIds).size !== productIds.length) {
+    throw new ApiError(400, 'A product can only appear once in checkout');
+  }
+
+  const [shops, products] = await Promise.all([
+    Shop.find({ _id: { $in: shopIds }, isActive: true, isVerified: true }),
+    Product.find({ _id: { $in: productIds }, isActive: true }),
+  ]);
+  if (shops.length !== shopIds.length) {
+    throw new ApiError(400, 'One or more shops are unavailable for orders');
+  }
+  if (products.length !== productIds.length) {
+    throw new ApiError(400, 'One or more products are unavailable');
+  }
+
+  const shopById = new Map(shops.map((shop) => [String(shop._id), shop]));
+  const productById = new Map(products.map((product) => [String(product._id), product]));
+  let cartSubtotal = 0;
+  for (const order of orderedShops) {
+    const shop = shopById.get(order.shopId);
+    for (const item of order.items) {
+      const product = productById.get(item.productId);
+      if (!product || String(product.shop) !== order.shopId) {
+        throw new ApiError(400, 'One or more products are unavailable');
+      }
+      cartSubtotal += product.price * item.quantity;
+    }
+
+    const shopSubtotal = order.items.reduce(
+      (sum, item) => sum + productById.get(item.productId).price * item.quantity,
+      0
+    );
+    if (shopSubtotal < shop.minOrderAmount) {
+      throw new ApiError(400, `Minimum order amount is ₹${shop.minOrderAmount}`);
+    }
+  }
+
+  const shippingFee = deliveryType === 'pickup' || cartSubtotal >= 499 ? 0 : 49;
+  const results = [];
+  for (const [index, order] of orderedShops.entries()) {
+    results.push(await createSingleOrder({
+      ...order,
+      customer: req.user._id,
+      address,
+      deliveryType,
+      paymentMethod,
+      notes,
+      couponCode,
+      clientRequestId: `${checkoutAttemptId}-${order.shopId}`,
+      deliveryFee: index === 0 ? shippingFee : 0,
+    }));
+  }
+
+  success(
+    res,
+    { orders: results.map((result) => result.order) },
+    results.every((result) => result.alreadyPlaced) ? 'Orders already placed' : 'Orders placed successfully',
+    results.every((result) => result.alreadyPlaced) ? 200 : 201
+  );
 });
 
 const myOrders = asyncHandler(async (req, res) => {
@@ -291,6 +388,7 @@ const requestReturn = asyncHandler(async (req, res) => {
 
 module.exports = {
   createOrder,
+  createCheckout,
   myOrders,
   reorder,
   getOrder,
