@@ -6,7 +6,7 @@ REST API and real-time services for the OWL DEE WAY local-commerce marketplace. 
 
 - Express REST API backed by MongoDB and Mongoose.
 - JWT authentication with user and admin roles.
-- OTP and password-based login.
+- Customer Google sign-in and passwordless email OTP authentication; separate admin email/password authentication with email reset.
 - Product and shop browsing, cart checkout, coupons, reviews, and support requests.
 - Order management with status validation, activity history, shipping details, and inventory restoration.
 - User and admin dashboards, product moderation, hero-image management, and commission settings.
@@ -17,7 +17,7 @@ REST API and real-time services for the OWL DEE WAY local-commerce marketplace. 
 
 - Node.js and Express
 - MongoDB and Mongoose
-- JWT, bcryptjs, and Joi
+- JWT, Nodemailer, and Joi
 - Socket.IO
 - Firebase Admin SDK and Firebase Web Messaging
 - Web Push, Nodemailer, and Cloudinary
@@ -65,12 +65,14 @@ Use `backend/.env.example` as the variable reference. Never commit `.env` files 
 | `NODE_ENV` | Runtime environment (`development` or `production`). |
 | `MONGO_URI` | MongoDB connection string. |
 | `JWT_SECRET` | Secret used to sign and verify login tokens; replace the development value in production. |
-| `JWT_EXPIRES_IN` | JWT lifetime; defaults to `7d`. |
-| `CLIENT_ORIGIN` | Allowed frontend origin for CORS and Socket.IO; defaults to `http://localhost:5173`. |
-| `OTP_STATIC` | Development OTP value. Use a proper OTP provider in production. |
+| `SESSION_EXPIRES_IN`, `REMEMBERED_SESSION_EXPIRES_IN` | Session token lifetimes. |
+| `ADMIN_PASSWORD_RESET_TTL_MINUTES` | Admin reset-link lifetime in minutes (5-60, defaults to 15). |
+| `ADMIN_BOOTSTRAP_EMAIL`, `ADMIN_BOOTSTRAP_PASSWORD` | Temporary values used only by the trusted `admin:configure` command. Remove them after setup. |
+| `CLIENT_ORIGINS` | Comma-separated exact frontend origins allowed by CORS and auth requests. |
+| `GOOGLE_CLIENT_ID` | Google OAuth client ID used to validate sign-in credentials. |
 | `ADMIN_EMAIL` | Email address used for admin order alerts. |
 | `SUPPORT_EMAIL` | Optional destination mailbox for customer support requests; defaults to `ADMIN_EMAIL`, then `hello@owldeeway.com`. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | SMTP configuration for outgoing email. These must be configured for customer support requests to be emailed. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | SMTP configuration for email OTP delivery, admin password reset, and outgoing support mail. Required for email sign-in and reset delivery. |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Cloudinary credentials for admin image uploads. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Optional legacy Web Push configuration. Keep the private key on the server. |
 | `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Firebase Admin service-account configuration for FCM. The private key may use escaped `\n` line breaks. |
@@ -90,6 +92,7 @@ backend/
 ├── middleware/            # Authentication, role checks, validation, and uploads
 ├── models/                # Mongoose schemas
 ├── routes/                # REST route definitions
+├── scripts/               # Trusted admin bootstrap and one-time migrations
 ├── seed/                  # Development/demo data
 ├── services/              # Order lifecycle, notifications, email, uploads
 ├── utils/                 # Shared helpers and response utilities
@@ -108,10 +111,10 @@ API routes use the `/api` prefix. Successful responses use this envelope:
 }
 ```
 
-Errors return `success: false` with a message and, where available, validation details. Authenticated requests use:
+Errors return `success: false` with a message and, where available, validation details. Authenticated requests use a secure, HTTP-only session cookie:
 
 ```http
-Authorization: Bearer <JWT>
+Cookie: odw_session=<JWT>
 ```
 
 Admin and seller routes apply role authorization. Request validation uses Joi where configured. The health endpoint is `GET /api/health`.
@@ -120,13 +123,32 @@ Admin and seller routes apply role authorization. Request validation uses Joi wh
 
 | Method | Route | Access | Purpose |
 | --- | --- | --- | --- |
-| `POST` | `/otp` | Public | Request a login OTP. |
-| `POST` | `/otp/verify` | Public | Verify an OTP and create a session. |
-| `POST` | `/login` | Public | Password login. |
+| `POST` | `/send-otp` | Public | Send a six-digit email sign-in code; response does not reveal whether the email has an account. |
+| `POST` | `/verify-otp` | Public | Verify the code; existing users receive a session, new users continue to mobile entry. |
+| `POST` | `/register-customer` | Registration proof cookie | Create and sign in a new email customer after mobile entry. |
+| `POST` | `/google` | Public | Validate Google identity, then sign in or create a customer account. |
+| `POST` | `/admin/login` | Public, rate-limited | Authenticate an existing database admin with email and password. |
+| `POST` | `/admin/forgot-password` | Public, rate-limited | Send a time-limited admin reset link without revealing account existence. |
+| `POST` | `/admin/reset-password` | Reset token, rate-limited | Set a strong admin password and revoke existing sessions. |
+| `POST` | `/logout` | Session cookie | Revoke the current session. |
 | `GET` | `/me` | Authenticated | Get the current profile. |
 | `PATCH` | `/me` | Authenticated | Update the current profile. |
 | `POST` | `/addresses` | Authenticated | Add a delivery address. |
 | `POST` | `/referral/apply` | Authenticated | Apply a referral code. |
+
+Email codes are HMAC-hashed before storage, expire after five minutes, and are protected by resend cooldowns, attempt limits, and rate limits. Email is checked against customer records only after a code is verified. Existing customers sign in without being asked for their mobile number. Google sign-in does not require a mobile number.
+
+Admin accounts cannot be created or promoted through customer registration or Google sign-in. Configure the initial admin credential through the trusted backend process (locally or in the Render shell):
+
+```powershell
+# Set ADMIN_BOOTSTRAP_EMAIL and ADMIN_BOOTSTRAP_PASSWORD in the backend environment temporarily.
+npm run admin:configure
+# Remove ADMIN_BOOTSTRAP_PASSWORD from the environment after it completes.
+```
+
+The command refuses to promote a customer account, stores only a bcrypt password hash, and revokes existing sessions. Admins sign in at `/admin/login`; password-reset email delivery requires SMTP. Customer OTP and Google sign-in remain unchanged.
+
+After deploying the notification schema update, run `npm run migrate:notification-indexes` once against the intended MongoDB database to backfill existing notification recipients/roles and create the new notification indexes. Review the target `MONGO_URI` and take a backup before running it.
 
 ### Products and shops — `/api/products`
 
@@ -178,6 +200,8 @@ PATCH        /reviews/:id
 POST         /commission
 GET          /users
 GET          /dashboard
+GET          /support
+PATCH        /support/:id
 ```
 
 Product and hero image uploads use the Cloudinary configuration.
@@ -193,12 +217,14 @@ POST   /push/subscriptions
 DELETE /push/subscriptions
 ```
 
-FCM device endpoints are admin-only. Device identifiers are not returned by the status endpoint. The `AdminDevice` model supports multiple devices and unique FIDs; its `fcmToken` field stores the Firebase Installation ID used by the current Web SDK registration flow.
+FCM device endpoints are admin-only. Device identifiers are not returned by the status endpoint. The `AdminDevice` model supports multiple devices and unique FIDs; its `fcmToken` field stores the Firebase Installation ID used by the current Web SDK registration flow. Push-device settings are at `/admin/push-settings`; `/admin/notifications` is the in-app notification history.
 
 ### Reviews and other API routes
 
 - `/api/reviews` — public review listing; users can submit or update a verified, delivered-order review per product with a 1–5 star rating, text, and up to five optional photos. Photos use the existing Cloudinary configuration. Authenticated users can load their reviews for an order; admins can reply.
-- `/api/notifications` — authenticated user's notifications and read state.
+- `/api/notifications` — authenticated user's notification history.
+- `/api/notifications/unread-count` — authenticated user's unread count.
+- `/api/notifications/:id/read`, `/api/notifications/read-all`, and `DELETE /api/notifications/:id` — owner-scoped notification management.
 - `/api/requests` — user custom requests.
 - `/api/support` — authenticated support ticket creation and listing.
 - `/api/wishlist`, `/api/coupons`, `/api/referral` — authenticated customer features.
@@ -218,7 +244,9 @@ Additional statuses include `REJECTED`, `CANCELLED`, `DELIVERY_FAILED`, `RETURN_
 
 ## Notifications
 
-- Socket.IO and stored in-app notifications serve real-time dashboard updates.
+- Notifications are stored in MongoDB before being emitted to the authenticated recipient's socket room. The existing cookie-authenticated socket assigns admins to the `admins` room and each account to its private `user:<id>` room; clients refresh stored history after reconnecting.
+- Admin notifications cover new customer registration, orders, cancellations, support requests, low stock, and existing return/refund events. Customers receive order confirmation and order lifecycle status notifications. Checkout currently supports COD only, so successful online-payment notifications are not applicable.
+- Admin and customer notification bells show unread counts, recent history, read/delete actions, and relevant internal navigation. Admins also have a full notification history and support-request views.
 - FCM sends admin order, cancellation, return, and refund events to registered admin devices.
 - FCM delivery jobs are stored in MongoDB, deduplicated, retried with backoff, and cleaned up when an FID is invalid. Push failures do not fail a successfully created order.
 - The existing VAPID Web Push integration remains as a fallback for subscriptions not registered with FCM.
@@ -230,10 +258,17 @@ Additional statuses include `REJECTED`, `CANCELLED`, `DELIVERY_FAILED`, `RETURN_
 2. Set the Firebase Web app values and `VITE_FIREBASE_VAPID_KEY` in `frontend/.env`. Use the same Firebase project for the frontend configuration and backend service account.
 3. Configure `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` in `backend/.env`, or configure Application Default Credentials using `GOOGLE_APPLICATION_CREDENTIALS`. Keep service-account credentials on the server only.
 4. Restart the frontend and backend after editing environment files. Use `localhost` for local browser testing; production Android Chrome requires the deployed HTTPS origin.
-5. On the Android phone, open that HTTPS site in Chrome, sign in as an admin, and visit **Admin → Notifications**. Grant notification permission and verify the page reports Firebase configuration ready, permission allowed, and this device registered.
+5. On the Android phone, open that HTTPS site in Chrome, sign in as an admin, and visit **Admin → Push settings**. Grant notification permission and verify the page reports Firebase configuration ready, permission allowed, and this device registered.
 6. Place a new customer order. Check that the notification arrives in foreground, background, and after closing Chrome normally. Tap it to open the corresponding admin order. Android battery restrictions or force-stopping Chrome can delay delivery.
 
 If delivery fails, inspect the backend console for `FCM notification delivery failed` and its Firebase error code. Do not share private keys or service-account files when seeking help.
+
+### Vercel and Render deployment
+
+- Deploy the frontend to Vercel with `VITE_API_URL=https://<render-service>/api` and `VITE_SOCKET_URL=https://<render-service>`.
+- Run `backend/server.js` as a persistent Render Web Service so its HTTP server and Socket.IO instance remain available; do not deploy Socket.IO as a Vercel serverless function.
+- On Render, set `NODE_ENV=production`, `MONGO_URI`, `JWT_SECRET`, `CLIENT_ORIGINS` (the exact Vercel origin), `FRONTEND_URL`, SMTP settings, `AUTH_COOKIE_SAME_SITE=none`, and `AUTH_COOKIE_SECURE=true`.
+- Configure the first admin through the protected `admin:configure` command, then remove the temporary bootstrap password. Run the notification index migration once after backing up the target MongoDB database.
 
 ## Development scripts
 
@@ -250,7 +285,9 @@ No backend test script is currently defined in `package.json`.
 ## Production checklist
 
 - Use strong, unique secrets and set `NODE_ENV=production`.
-- Restrict `CLIENT_ORIGIN` to the deployed frontend origin and require HTTPS.
+- Restrict `CLIENT_ORIGINS` to exact deployed frontend origins and require HTTPS.
+- Configure matching Google OAuth client IDs in `GOOGLE_CLIENT_ID` and `VITE_GOOGLE_CLIENT_ID`.
+- Configure SMTP delivery and secure cross-site cookies (`AUTH_COOKIE_SAME_SITE=none`, `AUTH_COOKIE_SECURE=true`) for separate Vercel and Render origins.
 - Use a secured MongoDB deployment and backups.
 - Store Firebase service-account credentials in a secret manager or platform credentials store.
 - Keep VAPID private keys, Firebase private keys, SMTP passwords, and payment secrets out of source control and frontend builds.

@@ -7,7 +7,7 @@ const SupportTicket = require('../models/SupportTicket');
 const asyncHandler = require('../utils/asyncHandler');
 const { success } = require('../utils/response');
 const ApiError = require('../utils/ApiError');
-const { notifyUser } = require('../services/notificationService');
+const { notifyUser, notifyAdmins } = require('../services/notificationService');
 const env = require('../config/env');
 const { sendMail, isMailConfigured } = require('../services/mailService');
 
@@ -26,7 +26,7 @@ const createRequest = asyncHandler(async (req, res) => {
     phone: req.body.phone || req.user.phone,
   });
 
-  const admins = await User.find({ role: 'admin' });
+  const admins = await User.find({ role: 'admin', isActive: true });
   await Promise.all(
     admins.map((admin) =>
       notifyUser({
@@ -48,13 +48,50 @@ const myRequests = asyncHandler(async (req, res) => {
 });
 
 const myNotifications = asyncHandler(async (req, res) => {
-  const items = await Notification.find({ user: req.user._id }).sort({ createdAt: -1 }).limit(40);
-  success(res, { items, unread: items.filter((item) => !item.isRead).length });
+  const filter = {
+    $or: [{ recipientId: req.user._id }, { user: req.user._id }],
+  };
+  const items = await Notification.find(filter).sort({ createdAt: -1 }).limit(100);
+  const unread = await Notification.countDocuments({ ...filter, isRead: false });
+  success(res, { items, unread });
 });
 
-const markRead = asyncHandler(async (req, res) => {
-  await Notification.updateMany({ user: req.user._id, isRead: false }, { isRead: true });
+const unreadNotificationCount = asyncHandler(async (req, res) => {
+  const unread = await Notification.countDocuments({
+    isRead: false,
+    $or: [{ recipientId: req.user._id }, { user: req.user._id }],
+  });
+  success(res, { unread });
+});
+
+const markNotificationRead = asyncHandler(async (req, res) => {
+  const notification = await Notification.findOneAndUpdate(
+    {
+      _id: req.params.id,
+      $or: [{ recipientId: req.user._id }, { user: req.user._id }],
+    },
+    { $set: { isRead: true } },
+    { new: true }
+  );
+  if (!notification) throw new ApiError(404, 'Notification not found');
+  success(res, { notification }, 'Notification marked read');
+});
+
+const markAllNotificationsRead = asyncHandler(async (req, res) => {
+  await Notification.updateMany(
+    { $or: [{ recipientId: req.user._id }, { user: req.user._id }], isRead: false },
+    { $set: { isRead: true } }
+  );
   success(res, {}, 'Notifications marked read');
+});
+
+const deleteNotification = asyncHandler(async (req, res) => {
+  const notification = await Notification.findOneAndDelete({
+    _id: req.params.id,
+    $or: [{ recipientId: req.user._id }, { user: req.user._id }],
+  });
+  if (!notification) throw new ApiError(404, 'Notification not found');
+  success(res, {}, 'Notification deleted');
 });
 
 const toggleWishlist = asyncHandler(async (req, res) => {
@@ -140,6 +177,16 @@ const createSupportTicket = asyncHandler(async (req, res) => {
     message: cleanMessage,
     category,
   });
+  try {
+    await notifyAdmins({
+      title: 'New customer support request',
+      body: `${req.user.name || cleanEmail}: ${cleanSubject}`,
+      type: 'support',
+      data: { ticketId: ticket._id, url: '/admin/support' },
+    });
+  } catch (error) {
+    console.error(`Could not save support notification (${ticket._id}): ${error.message}`);
+  }
   success(res, { ticket }, 'Your support request was emailed to our team.', 201);
 });
 
@@ -161,7 +208,10 @@ module.exports = {
   createRequest,
   myRequests,
   myNotifications,
-  markRead,
+  unreadNotificationCount,
+  markNotificationRead,
+  markAllNotificationsRead,
+  deleteNotification,
   toggleWishlist,
   getWishlist,
   publicReviews,

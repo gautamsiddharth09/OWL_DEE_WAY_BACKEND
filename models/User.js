@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
 const env = require('../config/env');
 
 const addressSchema = new mongoose.Schema(
@@ -23,9 +23,17 @@ const addressSchema = new mongoose.Schema(
 const userSchema = new mongoose.Schema(
   {
     name: { type: String, trim: true, default: 'Guest' },
-    phone: { type: String, required: true, unique: true },
+    phone: { type: String, trim: true },
+    mobileNumber: { type: String, trim: true },
+    customerId: String,
     email: { type: String, lowercase: true, trim: true },
-    passwordHash: String,
+    passwordHash: { type: String, select: false },
+    passwordResetTokenHash: { type: String, select: false },
+    passwordResetExpiresAt: { type: Date, select: false },
+    googleId: String,
+    emailVerified: { type: Boolean, default: false },
+    authProvider: { type: String, enum: ['email', 'google'] },
+    sessionVersion: { type: Number, default: 0 },
     role: {
       type: String,
       enum: ['customer', 'admin'],
@@ -44,30 +52,39 @@ const userSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-userSchema.methods.comparePassword = function comparePassword(password) {
-  if (!this.passwordHash) return false;
-  return bcrypt.compare(password, this.passwordHash);
-};
+userSchema.index({ phone: 1 }, { unique: true, sparse: true });
+userSchema.index({ mobileNumber: 1 }, { unique: true, sparse: true });
+userSchema.index({ customerId: 1 }, { unique: true, sparse: true });
+userSchema.index({ email: 1 }, { unique: true, sparse: true });
+userSchema.index({ googleId: 1 }, { unique: true, sparse: true });
 
-userSchema.methods.signToken = function signToken() {
-  return jwt.sign({ id: this._id, role: this.role }, env.jwtSecret, {
-    expiresIn: env.jwtExpiresIn,
+userSchema.methods.signToken = function signToken(expiresIn = env.sessionExpiresIn) {
+  return jwt.sign({ id: this._id, role: this.role, sessionVersion: this.sessionVersion || 0 }, env.jwtSecret, {
+    expiresIn,
   });
 };
 
-userSchema.statics.hashPassword = async function hashPassword(password) {
-  const salt = await bcrypt.genSalt(10);
-  return bcrypt.hash(password, salt);
+userSchema.methods.comparePassword = function comparePassword(password) {
+  return bcrypt.compare(password, this.passwordHash || '');
+};
+
+userSchema.statics.hashPassword = function hashPassword(password) {
+  return bcrypt.hash(password, 12);
 };
 
 userSchema.methods.toSafeJSON = function toSafeJSON() {
   return {
     id: this._id,
+    customerId: this.customerId,
     name: this.name,
-    phone: this.phone,
+    phone: this.phone || this.mobileNumber,
+    mobileNumber: this.mobileNumber || this.phone,
     email: this.email,
+    emailVerified: this.emailVerified,
+    authProvider: this.authProvider,
     role: this.role,
     avatar: this.avatar,
+    profilePicture: this.avatar,
     language: this.language,
     addresses: this.addresses,
     wishlist: this.wishlist,

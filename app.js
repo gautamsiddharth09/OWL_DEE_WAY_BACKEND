@@ -1,5 +1,6 @@
 const express = require('express');
 const cors = require('cors');
+const cookieParser = require('cookie-parser');
 const morgan = require('morgan');
 const env = require('./config/env');
 const errorHandler = require('./middleware/errorHandler');
@@ -14,12 +15,17 @@ const miscRoutes = require('./routes/miscRoutes');
 
 const app = express();
 
+app.set('trust proxy', env.nodeEnv === 'production' ? 1 : false);
 app.use(
   cors({
-    origin: env.clientOrigin,
+    origin(origin, callback) {
+      if (!origin || env.clientOrigins.includes(origin)) return callback(null, true);
+      return callback(new ApiError(403, 'Origin is not allowed'));
+    },
     credentials: true,
   })
 );
+app.use(cookieParser());
 app.use(express.json({ limit: '2mb' }));
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
 

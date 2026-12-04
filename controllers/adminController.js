@@ -37,6 +37,7 @@ const dashboard = asyncHandler(async (req, res) => {
   const monthlyRevenue = delivered
     .filter((order) => order.createdAt >= startOfMonth)
     .reduce((sum, order) => sum + order.pricing.total, 0);
+  const totalRevenue = delivered.reduce((sum, order) => sum + order.pricing.total, 0);
 
   const categoryCount = { food: 0, gadgets: 0, interior: 0 };
   orders.forEach((order) => {
@@ -47,6 +48,7 @@ const dashboard = asyncHandler(async (req, res) => {
   success(res, {
     totalOrders: orders.length,
     dailySales,
+    totalRevenue,
     monthlyRevenue,
     activeCustomers: users,
     activeVendors: shops,

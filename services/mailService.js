@@ -16,7 +16,7 @@ if (canSendMail) {
   });
 }
 
-const sendMail = async ({ to, subject, html, replyTo }) => {
+const sendMail = async ({ to, subject, html, text, replyTo }) => {
   if (!canSendMail) {
     console.log(`[mail:dev] ${subject} -> ${to}`);
     return;
@@ -27,6 +27,7 @@ const sendMail = async ({ to, subject, html, replyTo }) => {
     to,
     subject,
     html,
+    text,
     replyTo,
   });
 };

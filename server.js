@@ -13,7 +13,7 @@ const start = async () => {
   const server = http.createServer(app);
   const io = new Server(server, {
     cors: {
-      origin: env.clientOrigin,
+      origin: env.clientOrigins,
       credentials: true,
     },
   });

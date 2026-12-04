@@ -7,7 +7,12 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const { success } = require('../utils/response');
 const { buildOrderNumber } = require('../utils/orderNumber');
-const { notifyNewOrder, notifyAdmins, notifyOrderStatus } = require('../services/notificationService');
+const {
+  notifyNewOrder,
+  notifyAdmins,
+  notifyOrderStatus,
+  notifyLowStock,
+} = require('../services/notificationService');
 const OrderActivity = require('../models/OrderActivity');
 const {
   applyStatusChange,
@@ -93,6 +98,7 @@ const createSingleOrder = async ({
   const commission = Number(((subtotal * commissionPercent) / 100).toFixed(2));
 
   const reservedItems = [];
+  const lowStockProducts = [];
   try {
     for (const item of orderItems) {
       const reserved = await Product.findOneAndUpdate(
@@ -102,6 +108,9 @@ const createSingleOrder = async ({
       );
       if (!reserved) throw new ApiError(400, `${item.name} does not have enough stock`);
       reservedItems.push(item);
+      if (reserved.stock <= 5 && reserved.stock + item.quantity > 5) {
+        lowStockProducts.push({ product: reserved, stock: reserved.stock });
+      }
     }
   } catch (error) {
     await Promise.all(
@@ -163,6 +172,15 @@ const createSingleOrder = async ({
   } catch (error) {
     console.error(`Could not dispatch new-order notifications (${order.orderNumber}): ${error.message}`);
   }
+  await Promise.all(
+    lowStockProducts.map(async ({ product, stock }) => {
+      try {
+        await notifyLowStock(product, stock);
+      } catch (error) {
+        console.error(`Could not save low-stock notification (${product._id}): ${error.message}`);
+      }
+    })
+  );
   const responseOrder = order.toObject();
   delete responseOrder.deliveryOtp;
   return { order: responseOrder, alreadyPlaced: false };

@@ -7,11 +7,16 @@ const { enqueueAdminNotification } = require('./fcmNotificationService');
 const env = require('../config/env');
 
 const notifyUser = async ({ userId, title, body, type, data, sendPush = true }) => {
+  const user = await User.findById(userId).select('role');
+  if (!user) throw new Error(`Notification recipient ${userId} was not found`);
   const notification = await Notification.create({
-    user: userId,
+    recipientId: userId,
+    recipientRole: user.role === 'admin' ? 'admin' : 'user',
     title,
+    message: body,
     body,
     type,
+    relatedOrderId: data?.orderId,
     data,
   });
 
@@ -78,7 +83,7 @@ const notifyNewOrder = async (order) => {
   } catch (error) {
     console.error(`Could not enqueue FCM notification (${order.orderNumber}): ${error.message}`);
   }
-  await Promise.all(
+  const adminResults = await Promise.allSettled(
     admins.map((admin) =>
       notifyUser({
         userId: admin._id,
@@ -90,22 +95,43 @@ const notifyNewOrder = async (order) => {
       })
     )
   );
+  adminResults
+    .filter((result) => result.status === 'rejected')
+    .forEach((result) => console.error(`Could not save admin order notification: ${result.reason.message}`));
+
+  try {
+    await notifyUser({
+      userId: order.customer,
+      title: 'Order placed successfully',
+      body: `${order.orderNumber}: Your order has been received.`,
+      type: 'order',
+      data: { orderId: order._id, status: order.status, url: `/orders/${order._id}` },
+      sendPush: false,
+    });
+  } catch (error) {
+    console.error(`Could not save order confirmation notification (${order.orderNumber}): ${error.message}`);
+  }
 
   emitToAdmins('new-order', { title, body, ...payload, event: 'new-order', playSound: true });
 
-  await sendMail({
-    to: env.adminEmail,
-    subject: title,
-    html: `<p>${body}</p><p>Order ID: ${order.orderNumber}</p>`,
-  });
+  try {
+    await sendMail({
+      to: env.adminEmail,
+      subject: title,
+      html: `<p>${body}</p><p>Order ID: ${order.orderNumber}</p>`,
+    });
+  } catch (error) {
+    console.error(`Could not email new-order alert (${order.orderNumber}): ${error.message}`);
+  }
 };
 
 const notifyAdmins = async ({ title, body, type, data }) => {
   const admins = await User.find({ role: 'admin', isActive: true }).select('_id');
+  const entityId = data?.orderId || data?.productId || data?.ticketId || data?.customerId || 'general';
   let fcmAdminIds = new Set();
   try {
     fcmAdminIds = await enqueueAdminNotification({
-      dedupeKey: `admin-event:${type}:${data?.orderId || 'general'}:${data?.status || title}`,
+      dedupeKey: `admin-event:${type}:${entityId}:${data?.status || title}`,
       adminIds: admins.map((admin) => admin._id),
       data: {
         event: String(type || 'admin-update'),
@@ -113,7 +139,7 @@ const notifyAdmins = async ({ title, body, type, data }) => {
         body: String(body || ''),
         orderId: String(data?.orderId || ''),
         url: String(data?.url || '/admin'),
-        tag: data?.orderId ? `order-${data.orderId}` : `admin-${type}`,
+        tag: `admin-${type}-${entityId}`,
         source: 'firebase',
       },
     });
@@ -163,4 +189,13 @@ const notifyOrderStatus = async (order, status) => {
   });
 };
 
-module.exports = { notifyUser, notifyNewOrder, notifyAdmins, notifyOrderStatus };
+const notifyLowStock = async (product, remainingStock) => {
+  await notifyAdmins({
+    title: 'Low product stock',
+    body: `${product.name} has only ${remainingStock} left in stock.`,
+    type: 'low-stock',
+    data: { productId: product._id, stock: remainingStock, url: '/admin/products' },
+  });
+};
+
+module.exports = { notifyUser, notifyNewOrder, notifyAdmins, notifyOrderStatus, notifyLowStock };

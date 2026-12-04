@@ -2,14 +2,27 @@ const dotenv = require('dotenv');
 
 dotenv.config();
 
+const nodeEnv = process.env.NODE_ENV || 'development';
+const clientOrigins = (process.env.CLIENT_ORIGINS || process.env.CLIENT_ORIGIN || 'http://localhost:5173')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+const authCookieSecure = nodeEnv === 'production' || process.env.AUTH_COOKIE_SECURE === 'true';
+const authCookieSameSite = process.env.AUTH_COOKIE_SAME_SITE || (nodeEnv === 'production' ? 'none' : 'lax');
 const env = {
   port: process.env.PORT || 5000,
-  nodeEnv: process.env.NODE_ENV || 'development',
+  nodeEnv,
   mongoUri: process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/owl_dee_way',
-  jwtSecret: process.env.JWT_SECRET || 'owl_dee_way_dev_jwt_secret',
-  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
-  clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
-  otpStatic: process.env.OTP_STATIC || '123456',
+  jwtSecret: process.env.JWT_SECRET || (nodeEnv === 'production' ? '' : 'owl_dee_way_dev_jwt_secret'),
+  clientOrigins,
+  frontendUrl: process.env.FRONTEND_URL || clientOrigins[0],
+  authCookieName: process.env.AUTH_COOKIE_NAME || 'odw_session',
+  authCookieSecure,
+  authCookieSameSite,
+  sessionExpiresIn: process.env.SESSION_EXPIRES_IN || '8h',
+  rememberedSessionExpiresIn: process.env.REMEMBERED_SESSION_EXPIRES_IN || '30d',
+  adminPasswordResetTtlMinutes: Number(process.env.ADMIN_PASSWORD_RESET_TTL_MINUTES || 15),
+  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   adminEmail: process.env.ADMIN_EMAIL || 'admin@owldeeway.com',
   supportEmail: process.env.SUPPORT_EMAIL || process.env.ADMIN_EMAIL || 'hello@owldeeway.com',
   smtp: {
@@ -40,4 +53,18 @@ const env = {
   },
 };
 
+if (nodeEnv === 'production' && env.jwtSecret.length < 32) {
+  throw new Error('JWT_SECRET must be configured with at least 32 characters in production');
+}
+if (!['lax', 'strict', 'none'].includes(authCookieSameSite)) {
+  throw new Error('AUTH_COOKIE_SAME_SITE must be lax, strict, or none');
+}
+if (authCookieSameSite === 'none' && !authCookieSecure) {
+  throw new Error('AUTH_COOKIE_SECURE must be true when AUTH_COOKIE_SAME_SITE is none');
+}
+if (!Number.isInteger(env.adminPasswordResetTtlMinutes)
+  || env.adminPasswordResetTtlMinutes < 5
+  || env.adminPasswordResetTtlMinutes > 60) {
+  throw new Error('ADMIN_PASSWORD_RESET_TTL_MINUTES must be an integer between 5 and 60');
+}
 module.exports = env;

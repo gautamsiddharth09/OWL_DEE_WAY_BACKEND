@@ -5,13 +5,6 @@ const User = require('../models/User');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 
-const getBearerToken = (header) => {
-  if (typeof header !== 'string') return null;
-
-  const match = header.match(/^Bearer\s+(.+)$/i);
-  return match ? match[1].trim() : null;
-};
-
 const getDecodedUserId = (decoded) => {
   if (!decoded || typeof decoded.id !== 'string') return null;
   if (!mongoose.isObjectIdOrHexString(decoded.id)) return null;
@@ -30,10 +23,14 @@ const normalizeAccountRole = async (user) => {
 };
 
 const auth = asyncHandler(async (req, res, next) => {
-  const token = getBearerToken(req.headers.authorization);
+  const token = req.cookies?.[env.authCookieName];
 
   if (!token) {
     throw new ApiError(401, 'Please log in to continue');
+  }
+
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !env.clientOrigins.includes(req.get('origin'))) {
+    throw new ApiError(403, 'Request origin is not allowed');
   }
 
   let decoded;
@@ -49,7 +46,7 @@ const auth = asyncHandler(async (req, res, next) => {
   }
 
   let user = await User.findById(userId).select('-passwordHash');
-  if (!user || !user.isActive) {
+  if (!user || !user.isActive || (decoded.sessionVersion || 0) !== (user.sessionVersion || 0)) {
     throw new ApiError(401, 'Account is not available');
   }
 
@@ -59,7 +56,7 @@ const auth = asyncHandler(async (req, res, next) => {
 });
 
 const optionalAuth = asyncHandler(async (req, res, next) => {
-  const token = getBearerToken(req.headers.authorization);
+  const token = req.cookies?.[env.authCookieName];
   if (!token) return next();
 
   let decoded;
@@ -73,7 +70,7 @@ const optionalAuth = asyncHandler(async (req, res, next) => {
   if (!userId) return next();
 
   let user = await User.findById(userId).select('-passwordHash');
-  if (user && user.isActive) {
+  if (user && user.isActive && (decoded.sessionVersion || 0) === (user.sessionVersion || 0)) {
     user = await normalizeAccountRole(user);
     req.user = user;
   }
@@ -81,4 +78,11 @@ const optionalAuth = asyncHandler(async (req, res, next) => {
   next();
 });
 
-module.exports = { auth, optionalAuth };
+const requireTrustedOrigin = (req, res, next) => {
+  if (!env.clientOrigins.includes(req.get('origin'))) {
+    throw new ApiError(403, 'Request origin is not allowed');
+  }
+  next();
+};
+
+module.exports = { auth, optionalAuth, requireTrustedOrigin };

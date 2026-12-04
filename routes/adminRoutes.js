@@ -7,9 +7,11 @@ const pushController = require('../controllers/pushController');
 const oms = require('../controllers/omsController');
 const hero = require('../controllers/heroController');
 const fcmController = require('../controllers/fcmController');
+const adminSupport = require('../controllers/adminSupportController');
 const validate = require('../middleware/validate');
 const omsValidators = require('../validators/omsValidators');
 const { deviceSchema } = require('../validators/fcmValidators');
+const { updateSupportTicketSchema } = require('../validators/adminSupportValidators');
 
 const router = express.Router();
 router.use(auth, allowRoles('admin'));
@@ -43,5 +45,7 @@ router.patch('/products/:id', controller.moderateProduct);
 router.patch('/reviews/:id', controller.moderateReview);
 router.post('/commission', controller.updateCommission);
 router.get('/users', controller.listUsers);
+router.get('/support', adminSupport.listSupportTickets);
+router.patch('/support/:id', validate(updateSupportTicketSchema), adminSupport.updateSupportTicket);
 
 module.exports = router;

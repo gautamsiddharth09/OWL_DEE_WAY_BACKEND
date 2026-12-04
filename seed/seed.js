@@ -46,14 +46,12 @@ const seed = async () => {
     Coupon.deleteMany({}),
   ]);
 
-  const adminPass = await User.hashPassword('Admin@123');
-  const customerPass = await User.hashPassword('Customer@123');
-
   const admin = await User.create({
     name: 'OWL Admin',
     phone: '9999999999',
     email: 'admin@owldeeway.com',
-    passwordHash: adminPass,
+    emailVerified: true,
+    authProvider: 'email',
     role: 'admin',
   });
 
@@ -61,7 +59,8 @@ const seed = async () => {
     name: 'Rahul Sharma',
     phone: '9876543210',
     email: 'rahul@example.com',
-    passwordHash: customerPass,
+    emailVerified: true,
+    authProvider: 'email',
     role: 'customer',
     addresses: [
       {
@@ -83,21 +82,24 @@ const seed = async () => {
     name: 'Anita Bakery',
     phone: '9811111111',
     email: 'anita@bakery.com',
-    passwordHash: customerPass,
+    emailVerified: true,
+    authProvider: 'email',
     role: 'customer',
   });
   const gadgetSeller = await User.create({
     name: 'Vikram Electronics',
     phone: '9822222222',
     email: 'vikram@gadgets.com',
-    passwordHash: customerPass,
+    emailVerified: true,
+    authProvider: 'email',
     role: 'customer',
   });
   const interiorSeller = await User.create({
     name: 'Meera Homes',
     phone: '9833333333',
     email: 'meera@homes.com',
-    passwordHash: customerPass,
+    emailVerified: true,
+    authProvider: 'email',
     role: 'customer',
   });
 
@@ -488,9 +490,9 @@ const seed = async () => {
   });
 
   console.log('Seed complete');
-  console.log('Admin login: 9999999999 / Admin@123');
-  console.log('Customer: 9876543210 / Customer@123 or OTP 123456');
-  console.log('Sellers: 9811111111, 9822222222, 9833333333 / Seller@123');
+  console.log('Admin email OTP login: admin@owldeeway.com');
+  console.log('Customer email OTP login: rahul@example.com');
+  console.log('Seller email OTP logins: anita@bakery.com, vikram@gadgets.com, meera@homes.com');
   await mongoose.disconnect();
 };
 
