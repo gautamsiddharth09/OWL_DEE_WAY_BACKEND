@@ -49,6 +49,23 @@ const listProducts = asyncHandler(async (req, res) => {
     featured,
   } = req.query;
 
+  if (q !== undefined && (typeof q !== 'string' || q.length > 100)) {
+    throw new ApiError(400, 'Search query must be 100 characters or fewer');
+  }
+  const searchTerm = typeof q === 'string' ? q.trim() : '';
+
+  const pageNumber = Number(page);
+  const requestedLimit = Number(limit);
+  if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) {
+    throw new ApiError(400, 'Page must be a positive whole number');
+  }
+  if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1) {
+    throw new ApiError(400, 'Limit must be a positive whole number');
+  }
+  const pageSize = Math.min(requestedLimit, 100);
+  const skip = (pageNumber - 1) * pageSize;
+  if (!Number.isSafeInteger(skip)) throw new ApiError(400, 'Page is too large');
+
   const filter = { isActive: true, isApproved: true };
   if (category) filter.category = category;
   if (subcategory) filter.subcategory = subcategory;
@@ -60,13 +77,18 @@ const listProducts = asyncHandler(async (req, res) => {
     if (maxPrice) filter.price.$lte = Number(maxPrice);
   }
   if (minRating) filter.rating = { $gte: Number(minRating) };
-  if (q) {
-    filter.$or = [
-      { name: { $regex: q, $options: 'i' } },
-      { description: { $regex: q, $options: 'i' } },
-      { tags: { $regex: q, $options: 'i' } },
-      { subcategory: { $regex: q, $options: 'i' } },
-    ];
+  let searchClauses = [];
+  if (searchTerm) {
+    const searchableFields = ['name', 'description', 'tags', 'subcategory'];
+    const searchTerms = searchTerm
+      .split(/\s+/)
+      .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    searchClauses = searchTerms.map((term) => ({
+      $or: searchableFields.map((field) => ({
+        [field]: { $regex: term, $options: 'i' },
+      })),
+    }));
+    filter.$and = searchClauses;
   }
 
   const sortMap = {
@@ -76,15 +98,23 @@ const listProducts = asyncHandler(async (req, res) => {
     price_desc: { price: -1 },
   };
 
-  const skip = (Number(page) - 1) * Number(limit);
-  const [items, total] = await Promise.all([
-    Product.find(filter)
+  const loadPage = (queryFilter) => Promise.all([
+    Product.find(queryFilter)
       .populate('shop', 'name slug category location address rating deliveryRadiusKm deliveryFee isVerified')
       .sort(sortMap[sort] || sortMap.popular)
       .skip(skip)
-      .limit(Number(limit)),
-    Product.countDocuments(filter),
+      .limit(pageSize),
+    Product.countDocuments(queryFilter),
   ]);
+  let [items, total] = await loadPage(filter);
+  let searchMode = 'all-words';
+
+  if (searchClauses.length > 1 && total === 0) {
+    const relaxedFilter = { ...filter, $or: searchClauses.flatMap((clause) => clause.$or) };
+    delete relaxedFilter.$and;
+    [items, total] = await loadPage(relaxedFilter);
+    searchMode = 'some-words';
+  }
 
   const userPoint = getUserPoint(lat, lng);
   let data = items.map((item) => withDistance(item, userPoint));
@@ -96,8 +126,9 @@ const listProducts = asyncHandler(async (req, res) => {
   success(res, {
     items: data,
     total,
-    page: Number(page),
-    pages: Math.ceil(total / Number(limit)),
+    page: pageNumber,
+    pages: Math.ceil(total / pageSize),
+    searchMode,
   });
 });
 
